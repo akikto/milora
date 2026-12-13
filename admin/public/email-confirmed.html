@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Email confirmed - MiLora</title>
+<style>
+  body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+    background: #fff8f5; color: #2b111e; font: 17px/1.5 system-ui, sans-serif; text-align: center; padding: 16px; box-sizing: border-box; }
+  .card { background: #fff; border: 1px solid #ebd3de; border-radius: 16px; padding: 32px 24px; max-width: 420px; }
+  h1 { color: #7a0e44; font-size: 1.5rem; margin: 0 0 12px; }
+  .tick { font-size: 48px; color: #0b6b4f; margin-bottom: 8px; }
+  .error h1 { color: #b42318; }
+</style>
+</head>
+<body>
+<div class="card" id="box">
+  <div class="tick">&#10003;</div>
+  <h1>Email confirmed</h1>
+  <p>Your MiLora email is verified. Go back to the MiLora app and sign in with your email and password.</p>
+  <p>You can close this page.</p>
+</div>
+<script>
+  // Supabase puts an error in the address when the link is old or already used.
+  var q = location.hash + location.search;
+  if (/error/.test(q)) {
+    var box = document.getElementById('box');
+    box.className = 'card error';
+    box.innerHTML = '<h1>Link expired</h1><p>This confirmation link is old or was already used. ' +
+      'Open the MiLora app, try to sign in, and tap "Resend verification email".</p>';
+  }
+</script>
+</body>
+</html>
