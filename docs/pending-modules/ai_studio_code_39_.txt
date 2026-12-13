@@ -1,0 +1,413 @@
+import { useCallback, useEffect, useState } from 'react';
+import { supabase } from '../lib/supabase';
+
+interface MembershipProps {
+  currentUserId: string;
+  userEmail: string;
+  onActionFeedback: (msg: string) => void;
+}
+
+interface PlanRow {
+  tier: 'free' | 'premium' | 'vip';
+  name: string;
+  price_inr: number;
+  validity_days: number;
+  max_pending_requests: number;
+  max_shortlists: number;
+  max_saved_searches: number;
+  can_share_family_link: boolean;
+}
+
+interface EntitlementRow {
+  tier: 'free' | 'premium' | 'vip';
+  plan_name: string;
+  price_inr: number;
+  max_pending_requests: number;
+  active_pending_requests: number;
+  max_shortlists: number;
+  max_saved_searches: number;
+  can_share_family_link: boolean;
+  subscription_ends_at: string | null;
+}
+
+interface PaymentHistoryRow {
+  id: string;
+  tier: 'free' | 'premium' | 'vip';
+  amount_paise: number;
+  currency: string;
+  status: string;
+  created_at: string;
+}
+
+interface RazorpayCheckoutInstance {
+  open: () => void;
+}
+
+interface RazorpayCheckoutOptions {
+  key: string;
+  amount: number;
+  currency: string;
+  name: string;
+  description: string;
+  order_id: string;
+  prefill?: { email?: string };
+  theme?: { color?: string };
+  handler: () => void;
+}
+
+interface WindowWithPlatform extends Window {
+  Capacitor?: {
+    isNativePlatform?: () => boolean;
+  };
+  Razorpay?: new (options: RazorpayCheckoutOptions) => RazorpayCheckoutInstance;
+}
+
+const API_BASE =
+  (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') ??
+  'http://localhost:3000';
+
+function isNativeApp(): boolean {
+  const win = window as WindowWithPlatform;
+  return Boolean(win.Capacitor?.isNativePlatform?.());
+}
+
+function loadRazorpayScript(): Promise<boolean> {
+  const win = window as WindowWithPlatform;
+  if (win.Razorpay) return Promise.resolve(true);
+
+  return new Promise((resolve) => {
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.async = true;
+    script.onload = () => resolve(true);
+    script.onerror = () => resolve(false);
+    document.body.appendChild(script);
+  });
+}
+
+function formatDate(iso: string | null): string {
+  if (!iso) return 'No expiry';
+  return new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium' }).format(
+    new Date(iso)
+  );
+}
+
+export default function Membership({
+  currentUserId,
+  userEmail,
+  onActionFeedback,
+}: MembershipProps) {
+  const nativeApp = isNativeApp();
+
+  const [plans, setPlans] = useState<PlanRow[]>([]);
+  const [entitlement, setEntitlement] = useState<EntitlementRow | null>(null);
+  const [payments, setPayments] = useState<PaymentHistoryRow[]>([]);
+  const [paymentsEnabled, setPaymentsEnabled] = useState(true);
+
+  const [loading, setLoading] = useState(true);
+  const [purchasingTier, setPurchasingTier] = useState<string | null>(null);
+  const [verifyingNote, setVerifyingNote] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadBilling = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+
+    const [plansRes, entRes, flagRes, payRes] = await Promise.all([
+      supabase
+        .from('membership_plans')
+        .select(
+          'tier, name, price_inr, validity_days, max_pending_requests, max_shortlists, max_saved_searches, can_share_family_link'
+        )
+        .eq('is_active', true)
+        .order('price_inr', { ascending: true }),
+      supabase.rpc('get_my_entitlement'),
+      supabase
+        .from('feature_flags')
+        .select('enabled')
+        .eq('key', 'payments_enabled')
+        .maybeSingle<{ enabled: boolean }>(),
+      supabase
+        .from('payments')
+        .select('id, tier, amount_paise, currency, status, created_at')
+        .eq('user_id', currentUserId)
+        .order('created_at', { ascending: false })
+        .limit(10),
+    ]);
+
+    if (plansRes.error) {
+      setError(plansRes.error.message);
+    } else {
+      setPlans((plansRes.data as PlanRow[]) ?? []);
+    }
+
+    if (entRes.error) {
+      setError(entRes.error.message);
+    } else {
+      const rows = (entRes.data as EntitlementRow[]) ?? [];
+      setEntitlement(rows[0] ?? null);
+    }
+
+    if (flagRes.data) {
+      setPaymentsEnabled(flagRes.data.enabled);
+    }
+
+    setPayments((payRes.data as PaymentHistoryRow[]) ?? []);
+    setLoading(false);
+  }, [currentUserId]);
+
+  useEffect(() => {
+    void loadBilling();
+  }, [loadBilling]);
+
+  async function handleWebUpgrade(tier: 'premium' | 'vip') {
+    if (nativeApp) return;
+    setError(null);
+    setVerifyingNote(null);
+
+    if (!paymentsEnabled) {
+      setError('Payments are temporarily paused by MiLora Admin.');
+      return;
+    }
+
+    const { data: sessionData } = await supabase.auth.getSession();
+    const token = sessionData.session?.access_token;
+    if (!token) {
+      setError('Session expired. Please sign in again.');
+      return;
+    }
+
+    setPurchasingTier(tier);
+    try {
+      const loaded = await loadRazorpayScript();
+      const win = window as WindowWithPlatform;
+      if (!loaded || !win.Razorpay) {
+        setError('Could not load Razorpay checkout. Check your connection.');
+        return;
+      }
+
+      const res = await fetch(`${API_BASE}/api/billing/create-order`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ tier }),
+      });
+
+      const body = (await res.json()) as {
+        orderId?: string;
+        amountPaise?: number;
+        currency?: string;
+        keyId?: string;
+        planName?: string;
+        validityDays?: number;
+        error?: string;
+      };
+
+      if (!res.ok || !body.orderId || !body.keyId || !body.amountPaise) {
+        setError(body.error ?? 'Could not create payment order.');
+        return;
+      }
+
+      const checkout = new win.Razorpay({
+        key: body.keyId,
+        amount: body.amountPaise,
+        currency: body.currency ?? 'INR',
+        name: 'MiLora',
+        description: `${body.planName ?? tier} Membership (${body.validityDays ?? 90} days)`,
+        order_id: body.orderId,
+        prefill: { email: userEmail },
+        theme: { color: '#7A0E44' },
+        handler: () => {
+          // Never activate entitlement client-side; wait for verified server webhook
+          setVerifyingNote(
+            'Payment submitted. Your plan will activate automatically once our server verifies the payment webhook.'
+          );
+          onActionFeedback('Payment submitted. Verifying with server...');
+          setTimeout(() => {
+            void loadBilling();
+          }, 3000);
+        },
+      });
+
+      checkout.open();
+    } catch {
+      setError('Could not reach the billing server.');
+    } finally {
+      setPurchasingTier(null);
+    }
+  }
+
+  return (
+    <div>
+      <section className="card">
+        <h2>Your Membership &amp; Quotas</h2>
+        <p className="muted">
+          A paid plan never guarantees a match or a marriage, and never unlocks
+          a photo by itself. Entitlement comes strictly from verified
+          subscriptions.
+        </p>
+
+        {error && (
+          <p className="alert-error" role="alert">
+            {error}
+          </p>
+        )}
+        {verifyingNote && (
+          <p className="alert-success" role="status">
+            {verifyingNote}
+          </p>
+        )}
+
+        {loading || !entitlement ? (
+          <p className="muted">Loading membership details...</p>
+        ) : (
+          <div style={{ display: 'grid', gap: 8 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <span className="muted">Current plan</span>
+              <span className="badge">{entitlement.plan_name}</span>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <span className="muted">Active pending contact requests</span>
+              <strong>
+                {entitlement.active_pending_requests} /{' '}
+                {entitlement.max_pending_requests}
+              </strong>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <span className="muted">Saved searches limit</span>
+              <strong>{entitlement.max_saved_searches}</strong>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <span className="muted">Family Share Link</span>
+              <strong>
+                {entitlement.can_share_family_link ? 'Included' : 'Not included'}
+              </strong>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <span className="muted">Valid until</span>
+              <strong>{formatDate(entitlement.subscription_ends_at)}</strong>
+            </div>
+
+            <div className="btn-row">
+              <button type="button" onClick={() => void loadBilling()}>
+                Refresh status
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
+
+      <section className="card">
+        <h3>Available Plans</h3>
+
+        {nativeApp && (
+          <p className="muted">
+            In-app purchases are managed separately from web checkout to comply
+            with app store billing policies. Your active membership status syncs
+            automatically with your account.
+          </p>
+        )}
+
+        {!nativeApp && !paymentsEnabled && (
+          <p className="alert-error" role="alert">
+            Online upgrades are temporarily paused by MiLora Admin.
+          </p>
+        )}
+
+        <div className="grid-cards">
+          {plans.map((plan) => {
+            const isCurrent = entitlement?.tier === plan.tier;
+            const isPaid = plan.tier === 'premium' || plan.tier === 'vip';
+            return (
+              <article
+                key={plan.tier}
+                className="card"
+                style={{ marginBottom: 0 }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                  }}
+                >
+                  <strong>{plan.name}</strong>
+                  <span className="badge">
+                    {plan.price_inr === 0
+                      ? 'Free'
+                      : `₹${plan.price_inr} / ${plan.validity_days} days`}
+                  </span>
+                </div>
+
+                <ul style={{ paddingLeft: 18, fontSize: '0.88rem' }}>
+                  <li>
+                    Up to {plan.max_pending_requests} active pending contact
+                    requests
+                  </li>
+                  <li>Up to {plan.max_shortlists} shortlisted profiles</li>
+                  <li>Up to {plan.max_saved_searches} saved searches</li>
+                  <li>
+                    Family Share Links:{' '}
+                    {plan.can_share_family_link ? 'Yes' : 'No'}
+                  </li>
+                </ul>
+
+                {!nativeApp && isPaid && (
+                  <div className="btn-row">
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      disabled={
+                        !paymentsEnabled ||
+                        purchasingTier !== null ||
+                        isCurrent
+                      }
+                      onClick={() =>
+                        void handleWebUpgrade(plan.tier as 'premium' | 'vip')
+                      }
+                    >
+                      {isCurrent
+                        ? 'Current Plan'
+                        : purchasingTier === plan.tier
+                          ? 'Opening checkout...'
+                          : `Upgrade to ${plan.name} (₹${plan.price_inr})`}
+                    </button>
+                  </div>
+                )}
+              </article>
+            );
+          })}
+        </div>
+      </section>
+
+      {payments.length > 0 && (
+        <section className="card">
+          <h3>Payment History</h3>
+          <div style={{ display: 'grid', gap: 8 }}>
+            {payments.map((pay) => (
+              <div
+                key={pay.id}
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  borderBottom: '1px solid var(--line)',
+                  paddingBottom: 6,
+                  fontSize: '0.88rem',
+                }}
+              >
+                <span>
+                  <strong>{pay.tier.toUpperCase()}</strong> · ₹
+                  {(pay.amount_paise / 100).toFixed(0)} ·{' '}
+                  {formatDate(pay.created_at)}
+                </span>
+                <span className="badge">{pay.status}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}

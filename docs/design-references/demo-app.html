@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>MiLora</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;800&family=Playfair+Display:wght@700&display=swap" rel="stylesheet">
+<style>
+:root{--plum:#7a0e44;--deep:#4d0628;--gold:#f4c042;--blue:#1b68f8;--bg:#fff8f0;--card:#fff;--ink:#2b111e;--mute:#7d6270;--line:#f0dcc4;--accent:#7a0e44;color-scheme:light;box-sizing:border-box;padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#1b0a13;--card:#2a111f;--ink:#fbeef4;--mute:#c7a9b8;--line:#4d2a3b;--accent:#ff8ab5;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#1b0a13;--card:#2a111f;--ink:#fbeef4;--mute:#c7a9b8;--line:#4d2a3b;--accent:#ff8ab5;color-scheme:dark}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--ink);font:14px/1.5 'Plus Jakarta Sans',system-ui,sans-serif}
+header{position:sticky;top:0;z-index:5;background:linear-gradient(135deg,var(--deep),var(--plum));color:#fff;padding:calc(env(safe-area-inset-top,0px) + 14px) 18px 14px;border-bottom:3px solid var(--gold);display:flex;gap:12px;align-items:center}
+header h1{font:700 22px 'Playfair Display',serif}
+main,nav{max-width:440px;margin:auto}
+main{padding:16px 16px 110px}
+button,a.btn{font:800 13px inherit;font-family:inherit;border-radius:24px;border:1.5px solid var(--accent);background:none;color:var(--accent);padding:9px 16px;cursor:pointer;text-decoration:none;text-align:center}
+button.main,a.btn{background:linear-gradient(135deg,#ffd76a,#d99f1f);border-color:var(--gold);color:#3b1d00}
+button:disabled{opacity:.55;cursor:default}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.card{background:var(--card);border:1.5px solid var(--line);border-radius:18px;padding:14px;margin-bottom:12px}
+.profile{display:flex;gap:12px;border-color:var(--gold)}
+.photo{width:92px;height:112px;flex:none;border-radius:12px;background:radial-gradient(circle at 50% 35%,#d8a58c 0 17%,transparent 40%),radial-gradient(circle at 50% 100%,#7a0e44 0 35%,transparent 65%),#b9a7ad;display:grid;place-items:center;font-size:24px}
+.info{flex:1;min-width:0}
+h2{font-size:17px}h3{font-size:14px;color:var(--accent);margin-top:10px}
+.mute{color:var(--mute);font-size:12.5px}
+.tag{display:inline-block;background:var(--blue);color:#fff;border-radius:6px;padding:2px 8px;font-size:11px;font-weight:600;margin:4px 0}
+.row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.row>*{flex:1}
+.chips{display:flex;gap:8px;margin-bottom:12px;overflow-x:auto}
+.chips .on{background:var(--plum);border-color:var(--plum);color:#fff}
+ol{list-style:none;margin-top:10px}
+li{border-left:2px solid var(--line);padding:0 0 12px 16px;position:relative;color:var(--mute)}
+li::before{content:'';position:absolute;left:-7px;top:4px;width:12px;height:12px;border-radius:50%;background:var(--line)}
+li.done{color:var(--ink)}li.done::before{background:var(--plum)}
+li.now{color:var(--accent);font-weight:800}li.now::before{background:var(--gold)}
+label{display:flex;justify-content:space-between;gap:12px;padding:11px 0;border-bottom:1px solid var(--line)}
+label input{width:20px;height:20px;accent-color:var(--plum)}
+nav{position:fixed;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(5,1fr);background:var(--deep);border-top:2px solid var(--gold);border-radius:20px 20px 0 0;padding:8px 4px calc(env(safe-area-inset-bottom,0px) + 8px)}
+nav a{color:#e8c9d8;text-decoration:none;text-align:center;font-size:11px;font-weight:600}
+nav a b{display:block;font-size:19px;line-height:28px}
+nav a.on{color:var(--gold)}
+nav .logo b{width:58px;height:58px;margin:-32px auto 0;border-radius:50%;background:var(--plum);border:3px solid var(--gold);color:var(--gold);font:700 20px/52px 'Playfair Display',serif}
+#toast{position:fixed;left:16px;right:16px;bottom:104px;max-width:380px;margin:auto;background:#2b111e;color:#fff;border:1px solid var(--gold);border-radius:12px;padding:12px;text-align:center}
+#toast:empty{display:none}
+</style>
+</head>
+<body>
+<header><button id="back" hidden aria-label="Back" style="color:#fff;border:0;font-size:20px;padding:0">←</button><h1 id="title"></h1></header>
+<main id="view"></main>
+<div id="toast" role="status"></div>
+<nav id="nav"></nav>
+<script>
+const P=[
+{id:'BR-749201',n:'Priyanka S.',a:26,city:'Kolkata',h:'5′ 4″',edu:'B.Tech (IT)',job:'Software Engineer, MNC',fam:'Nuclear, upper middle class',match:94},
+{id:'BR-892102',n:'Ananya D.',a:25,city:'Kolkata',h:'5′ 3″',edu:'M.Sc (Economics)',job:'Research Analyst',fam:'Joint, middle class'},
+{id:'BR-450192',n:'Sreya M.',a:27,city:'Burdwan',h:'5′ 5″',edu:'B.Tech (CSE)',job:'Software Architect',fam:'Nuclear, middle class'},
+{id:'BR-118940',n:'Debolina C.',a:24,city:'Siliguri',h:'5′ 2″',edu:'BDS',job:'Dentist',fam:'Nuclear, middle class'}];
+let S={short:[],req:[],set:{loc:false,rel:true,pause:false}},city='All';
+try{S=Object.assign(S,JSON.parse(localStorage.getItem('milora')))}catch(e){}
+const save=()=>{try{localStorage.setItem('milora',JSON.stringify(S))}catch(e){}};
+const $=id=>document.getElementById(id);
+let timer;const toast=t=>{$('toast').textContent=t;clearTimeout(timer);timer=setTimeout(()=>$('toast').textContent='',2500)};
+const find=id=>P.find(p=>p.id===id);
+const actions=p=>{const s=S.short.includes(p.id),r=S.req.some(x=>x.id===p.id);return `<div class="row"><button data-short="${p.id}">${s?'♥ Shortlisted':'♡ Shortlist'}</button><button class="main" data-req="${p.id}" ${r?'disabled':''}>${r?'Requested':'Request contact'}</button></div>`};
+const card=p=>`<article class="card"><a href="#p-${p.id}" class="profile" style="display:flex;color:inherit;text-decoration:none"><div class="photo" aria-label="Photo locked">🔒</div><div class="info"><h2>${p.n}, ${p.a}</h2><div class="mute">${p.h}, ${p.edu}<br>${p.city}</div><span class="tag">✓ KYC verified</span><div class="mute">${p.id}${p.match?' · '+p.match+'% match (sample)':''}</div></div></a>${actions(p)}</article>`;
+const steps=['Request sent','Admin verifies identity and quota','Waiting for their consent','Mutual consent confirmed','Admin-mediated introduction call'];
+const code=()=>S.req.length?S.req[S.req.length-1].code:'';
+const ADMIN='+917478843560';
+const planView=()=>['Choose a plan',`<div class="card"><h2>Free</h2><div class="mute">No payment needed.</div><div class="row"><button class="main" data-plan="Free">Continue with Free</button></div></div>`+['Premium','VIP'].map(n=>`<div class="card"><h2>${n}</h2><div class="mute">Payment is required.</div><div class="row"><a class="btn" href="#pay-${n}">Choose ${n}</a></div></div>`).join('')];
+const payView=n=>[n+' plan',`<div class="card"><p>Call Admin to get the payment details (QR code, PhonePe number or bank account).</p><p class="mute">Pay only to details given from the official number. Never share your OTP or UPI PIN. After paying, give Admin the transaction ID. Your account stays Free until Admin verifies the payment.</p><div class="row"><a class="btn" href="tel:${ADMIN}">Call Admin</a></div><div class="row"><button data-plan="Free">Continue with Free for now</button></div></div>`];
+const views={
+plans:planView,
+discover:()=>['MiLora',`<div class="card"><b>🛡️ Admin mediated</b><div class="mute">Photos and contact details stay private until both sides consent.</div></div><div class="chips">${['All','Kolkata','Burdwan','Siliguri'].map(c=>`<button data-city="${c}" class="${c===city?'on':''}">${c}</button>`).join('')}</div>${P.filter(p=>city==='All'||p.city===city).map(card).join('')}`],
+shortlist:()=>[`Shortlist (${S.short.length})`,S.short.map(i=>card(find(i))).join('')||'<div class="card">No saved profiles yet. Tap ♡ Shortlist on a profile to save it here.</div>'],
+requests:()=>['Request status',S.req.map(r=>`<div class="card"><h2>${r.code}</h2><a class="mute" style="color:var(--accent)" href="#p-${r.id}">${find(r.id).n} (${r.id})</a><ol>${steps.map((t,i)=>`<li class="${i<1?'done':i===1?'now':''}">${t}</li>`).join('')}</ol><div class="mute">Coordinator callback target: within 24–48 hours.</div></div>`).join('')||'<div class="card">No requests yet. Open a profile and tap Request contact.</div>'],
+help:()=>['Help and call',`<div class="card"><h2>Contact MiLora Admin</h2><div class="mute">Monday to Saturday, 10 AM to 7 PM IST</div>${code()?`<h3>Your request code: ${code()}</h3><div class="row"><button data-copy="${code()}">Copy code</button></div>`:''}<div class="row"><a class="btn" href="tel:+917478843560">📞 Call +91 74788 43560</a></div></div><div class="card" lang="bn">“আপনার যোগাযোগের অনুরোধটি পর্যালোচনাধীন রয়েছে। পাত্র/পাত্রীর সম্মতি পাওয়ার সাথে সাথে আপনাকে জানানো হবে।”</div>`],
+biodata:()=>['My biodata',`<div class="card"><h2>Rahul Sharma</h2><span class="tag">✓ Verified groom</span><div class="mute">GR-384910</div></div><div class="card"><h3 style="margin:0">Privacy controls</h3>${[['loc','Show locality to public'],['rel','Show community and religion'],['pause','In-conversation hold (pause requests)']].map(([k,t])=>`<label>${t}<input type="checkbox" data-set="${k}" ${S.set[k]?'checked':''}></label>`).join('')}</div>`]};
+const detail=p=>[p.id,`<div class="card profile"><div class="photo">🔒</div><div><h2>${p.n}, ${p.a}</h2><div class="mute">${p.city}, ${p.h}</div><span class="tag">✓ KYC verified</span></div></div><div class="card">${[['Family',p.fam],['Career',p.job],['Education',p.edu],['Looking for','Marriage within 1 year']].map(([a,b])=>`<h3>${a}</h3><div>${b}</div>`).join('')}${actions(p)}</div>`];
+function render(){
+const h=location.hash.slice(1)||(S.plan?'discover':'plans'),pay=h.match(/^pay-(Premium|VIP)$/),p=h.startsWith('p-')&&find(h.slice(2)),tab=views[h]?h:'discover';
+const [t,html]=pay?payView(pay[1]):p?detail(p):views[tab]();
+$('nav').style.display=pay||tab==='plans'?'none':'';
+$('title').textContent=t;$('view').innerHTML=html;$('back').hidden=!(p||pay);
+$('nav').innerHTML=[['shortlist','♡','Shortlist'],['requests','⇄','Requests'],['discover','Mi','Discover'],['help','✆','Help'],['biodata','☺','Biodata']].map(([k,i,l])=>`<a href="#${k}" class="${k==='discover'?'logo ':''}${!p&&k===tab?'on':''}"><b>${i}</b>${l}</a>`).join('');
+}
+document.addEventListener('click',e=>{
+const b=e.target.closest('button');if(!b)return;const d=b.dataset;
+if(b.id==='back'){history.length>1?history.back():location.hash='discover';return}
+if(d.plan){S.plan=d.plan;save();location.hash='discover';render();return}
+if(d.city)city=d.city;
+else if(d.short){const i=S.short.indexOf(d.short);i<0?S.short.push(d.short):S.short.splice(i,1)}
+else if(d.req){const c='CR-'+Math.floor(100000+Math.random()*900000);S.req.push({id:d.req,code:c});toast('Request '+c+' saved. Demo only, nothing is sent.')}
+else if(d.copy){navigator.clipboard?.writeText(d.copy).then(()=>toast('Code copied'),()=>toast('Could not copy. Note this code: '+d.copy));return}
+else return;
+save();render();
+});
+document.addEventListener('change',e=>{const k=e.target.dataset.set;if(k){S.set[k]=e.target.checked;save()}});
+addEventListener('hashchange',()=>{render();scrollTo(0,0)});
+render();
+</script>
+</body>
+</html>
