@@ -215,6 +215,7 @@ const FLAGS: [string, string][] = [
   ['require_phone_otp', 'Phone OTP required before review (needs an SMS provider in Supabase)'],
   ['require_admin_mfa', 'Admins must use two-factor login'],
   ['photo_unlock_enabled', 'Photo access requests allowed'],
+  ['screenshot_protection', 'Block screenshots in the Android app (turn off only for testing; members must reopen the app)'],
 ];
 const ROLES = ['reviewer_admin', 'matchmaker_admin', 'billing_admin', 'super_admin', 'auditor', 'member'] as const;
 
