@@ -1,16 +1,26 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import {
-  supabase, isAllowedReviewRole, ALL_ACCOUNT_STATUSES,
-  type AccountStatus, type ProfileListItem, type ReviewDecision,
+  supabase, isAllowedStaffRole, ALL_ACCOUNT_STATUSES,
+  type AccountStatus, type ProfileListItem, type ProfileReviewNote, type ReviewDecision,
 } from './lib/supabase';
 import Requests from './Requests';
+import { Billing } from './Billing';
+import { Audit } from './Audit';
 import { Dashboard, FollowUps, MemberSearch } from './Dashboard';
 import { Grievances, PhotoAccess, PhotoReview, Reports } from './Safety';
 import { DeletionControl, KycReview, MfaGate, Settings } from './Security';
 
 const label = (value: string) => value.replace(/_/g, ' ');
 type Row = Record<string, unknown>;
+
+interface PhotoItem {
+  id: string;
+  storage_path: string;
+  is_primary: boolean;
+  review_status: string;
+  review_reason: string | null;
+}
 
 function Fields({ title, data }: { title: string; data: Row | null }) {
   return (
@@ -19,9 +29,12 @@ function Fields({ title, data }: { title: string; data: Row | null }) {
       {!data && <p className="muted">Not provided.</p>}
       <div className="kv-list">
         {data && Object.entries(data)
-          .filter(([key, value]) => !/(^id$|_id$|_at$)/.test(key) && value !== null && value !== '')
+          .filter(([key, value]) => !/(^id$|_id$|_at$)/.test(key) && value !== null && value !== '' && !(Array.isArray(value) && !value.length))
           .map(([key, value]) => (
-            <div className="kv-row" key={key}><span className="muted">{label(key)}</span><strong>{String(value)}</strong></div>
+            <div className="kv-row" key={key}>
+              <span className="muted">{label(key)}</span>
+              <strong>{Array.isArray(value) ? value.join(', ') : String(value)}</strong>
+            </div>
           ))}
       </div>
     </section>
@@ -75,7 +88,15 @@ function PlanControl({ profileId }: { profileId: string }) {
 }
 
 function Detail({ profile, ownId, isSuper, onDone }: { profile: ProfileListItem; ownId: string; isSuper: boolean; onDone: () => void }) {
-  const [data, setData] = useState<{ contact: Row | null; address: Row | null; biodata: Row | null } | null>(null);
+  const [data, setData] = useState<{
+    contact: Row | null;
+    address: Row | null;
+    biodata: Row | null;
+    prefs: Row | null;
+    notes: ProfileReviewNote[];
+    photos: PhotoItem[];
+    photoUrls: Record<string, string>;
+  } | null>(null);
   const [reason, setReason] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -92,15 +113,35 @@ function Detail({ profile, ownId, isSuper, onDone }: { profile: ProfileListItem;
       });
       if (!active) return;
       if (log.error) return setError(log.error.message);
-      const [contact, address, biodata] = await Promise.all([
+      const [contact, address, biodata, notes, photos, prefs] = await Promise.all([
         supabase.from('user_contacts_private').select('*').eq('user_id', profile.id).maybeSingle(),
         supabase.from('profile_addresses').select('*').eq('profile_id', profile.id).maybeSingle(),
         supabase.from('profile_biodata').select('*').eq('profile_id', profile.id).maybeSingle(),
+        supabase.from('profile_review_notes').select('*').eq('profile_id', profile.id).order('created_at', { ascending: false }).limit(10),
+        supabase.from('profile_photos').select('id, storage_path, is_primary, review_status, review_reason').eq('profile_id', profile.id).is('deleted_at', null).order('created_at'),
+        supabase.from('partner_preferences').select('*').eq('profile_id', profile.id).maybeSingle(),
       ]);
       if (!active) return;
       const failed = contact.error ?? address.error ?? biodata.error;
       if (failed) return setError(failed.message);
-      setData({ contact: contact.data, address: address.data, biodata: biodata.data });
+      const photoList = (photos.data ?? []) as PhotoItem[];
+      let photoUrls: Record<string, string> = {};
+      if (photoList.length) {
+        const signed = await supabase.storage.from('profile-photos').createSignedUrls(photoList.map((p) => p.storage_path), 120);
+        if (signed.data) {
+          photoUrls = Object.fromEntries(signed.data.filter((s) => s.path && s.signedUrl).map((s) => [s.path as string, s.signedUrl as string]));
+        }
+      }
+      if (!active) return;
+      setData({
+        contact: contact.data,
+        address: address.data,
+        biodata: biodata.data,
+        prefs: prefs.data,
+        notes: (notes.data ?? []) as ProfileReviewNote[],
+        photos: photoList,
+        photoUrls,
+      });
     }
     void load();
     return () => { active = false; };
@@ -125,18 +166,53 @@ function Detail({ profile, ownId, isSuper, onDone }: { profile: ProfileListItem;
       <p><span className={`status-badge status-${profile.status}`}>{label(profile.status)}</span></p>
       {error && <p className="alert-error" role="alert">{error}</p>}
       {data && (
-        <div className="detail-grid">
-          <Fields title="Contact" data={data.contact} />
-          <section className="card"><h2>Checks</h2>
-            <p>Phone: {data.contact?.phone_verified_at ? `verified ${new Date(String(data.contact.phone_verified_at)).toLocaleDateString()}` : 'not verified'}<br />
-              ID: {profile.kyc_verified ? 'verified' : 'not verified'}</p></section>
-          <Fields title="Address" data={data.address} />
-          <Fields title="Biodata" data={data.biodata} />
-        </div>
+        <>
+          <div className="detail-grid">
+            <Fields title="Contact" data={data.contact} />
+            <section className="card"><h2>Checks</h2>
+              <p>Phone: {data.contact?.phone_verified_at ? `verified ${new Date(String(data.contact.phone_verified_at)).toLocaleDateString()}` : 'not verified'}<br />
+                ID: {profile.kyc_verified ? 'verified' : 'not verified'}</p></section>
+            <Fields title="Address" data={data.address} />
+            <Fields title="Biodata" data={data.biodata} />
+            <Fields title="Partner preferences" data={data.prefs} />
+          </div>
+          {data.photos.length > 0 && (
+            <section className="card">
+              <h2>Photos ({data.photos.length})</h2>
+              <div className="photo-queue">
+                {data.photos.map((photo) => (
+                  <div key={photo.id}>
+                    {data.photoUrls[photo.storage_path] && (
+                      <img className="review-photo" src={data.photoUrls[photo.storage_path]} alt={`${profile.public_code} photo`} />
+                    )}
+                    <p className="muted">
+                      {photo.is_primary ? 'Main · ' : ''}{label(photo.review_status)}
+                      {photo.review_reason ? ` (${photo.review_reason})` : ''}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+          {data.notes.length > 0 && (
+            <section className="card">
+              <h2>Review history</h2>
+              {data.notes.map((n) => (
+                <p key={n.id}>
+                  <strong>{new Date(n.created_at).toLocaleString()}</strong>: {label(n.from_status)} to {label(n.to_status)}
+                  {n.reason ? ` — ${n.reason}` : ''}
+                </p>
+              ))}
+            </section>
+          )}
+        </>
       )}
       {isSuper && profile.id !== ownId && <PlanControl profileId={profile.id} />}
       {isSuper && profile.id !== ownId && <DeletionControl profileId={profile.id} status={profile.status} onDone={onDone} />}
-      {profile.id === ownId ? <p className="alert-warn">This is your own profile. Another admin must review it.</p> : data && (
+      {profile.id === ownId ? <p className="alert-warn">This is your own profile. Another admin must review it.</p>
+        : profile.status === 'deleted' || profile.status === 'deletion_requested'
+          ? <p className="alert-warn">This account is {label(profile.status)}. Review decisions are off; a super admin erases it or cancels the request.</p>
+          : data && (
         <section className="card">
           <div className="field"><label>Reason (required except for approval)<textarea value={reason} onChange={(e) => setReason(e.target.value)} /></label></div>
           <div className="btn-row">
@@ -161,7 +237,8 @@ function Profiles({ ownId, isSuper, initialStatus }: { ownId: string; isSuper: b
   const load = useCallback(async () => {
     let query = supabase.from('profiles').select('*').order('updated_at').limit(100);
     // A code search looks across every status.
-    query = code.trim() ? query.ilike('public_code', `%${code.trim()}%`) : query.eq('status', status);
+    const cleanCode = code.trim().replace(/[%_,()\\]/g, '');
+    query = cleanCode ? query.ilike('public_code', `%${cleanCode}%`) : query.eq('status', status);
     const { data, error: loadError } = await query;
     setError(loadError?.message ?? '');
     setRows((data ?? []) as ProfileListItem[]);
@@ -199,7 +276,7 @@ function Profiles({ ownId, isSuper, initialStatus }: { ownId: string; isSuper: b
   );
 }
 
-type Tab = 'dashboard' | 'profiles' | 'members' | 'requests' | 'followups' | 'photos' | 'photoAccess' | 'reports' | 'grievances' | 'kyc' | 'settings';
+type Tab = 'dashboard' | 'profiles' | 'members' | 'requests' | 'followups' | 'photos' | 'photoAccess' | 'reports' | 'grievances' | 'kyc' | 'billing' | 'audit' | 'settings';
 
 function OpenProfile({ id, ownId, isSuper, onDone }: { id: string; ownId: string; isSuper: boolean; onDone: () => void }) {
   const [profile, setProfile] = useState<ProfileListItem | null>(null);
@@ -214,17 +291,21 @@ function OpenProfile({ id, ownId, isSuper, onDone }: { id: string; ownId: string
 }
 
 function Home({ ownId, role }: { ownId: string; role: string }) {
-  const [tab, setTab] = useState<Tab>('dashboard');
+  const isSuper = role === 'super_admin';
+  // Billing admins and auditors only see their own pages.
+  const billingOnly = role === 'billing_admin';
+  const auditOnly = role === 'auditor';
+  const reviewer = !billingOnly && !auditOnly;
+  const matchmaker = isSuper || role === 'matchmaker_admin';
+  const [tab, setTab] = useState<Tab>(billingOnly ? 'billing' : auditOnly ? 'audit' : 'dashboard');
   const [status, setStatus] = useState<AccountStatus>('submitted_for_review');
   const [visit, setVisit] = useState(0);
   const [openId, setOpenId] = useState<string | null>(null);
-  const isSuper = role === 'super_admin';
-  const matchmaker = isSuper || role === 'matchmaker_admin';
-  const tabs: [Tab, string][] = [
+  const tabs: [Tab, string][] = billingOnly ? [['billing', 'Billing']] : auditOnly ? [['audit', 'Audit']] : [
     ['dashboard', 'Dashboard'], ['profiles', 'Review queue'], ['members', 'Member search'],
     ...(matchmaker ? [['requests', 'Contact requests'] as [Tab, string]] : []), ['followups', 'Follow-ups'],
     ['photos', 'Photo review'], ...(matchmaker ? [['photoAccess', 'Photo access'] as [Tab, string]] : []), ['reports', 'Reports'], ['grievances', 'Help tickets'], ['kyc', 'ID checks'],
-    ...(isSuper ? [['settings', 'Settings'] as [Tab, string]] : []),
+    ...(isSuper ? [['billing', 'Billing'], ['audit', 'Audit'], ['settings', 'Settings']] as [Tab, string][] : []),
   ];
   const go = (next: Tab) => { setOpenId(null); setTab(next); };
   return (
@@ -234,20 +315,26 @@ function Home({ ownId, role }: { ownId: string; role: string }) {
           <button key={key} className={tab === key ? 'btn-primary' : 'btn-ghost'} onClick={() => go(key)}>{text}</button>
         ))}
       </nav>
-      {tab === 'dashboard' && <Dashboard onOpenStatus={(s) => { setStatus(s); setVisit((v) => v + 1); go('profiles'); }} />}
-      {tab === 'profiles' && <Profiles key={`${status}-${visit}`} ownId={ownId} isSuper={isSuper} initialStatus={status} />}
-      {(tab === 'members' || tab === 'reports') && (openId
-        ? <OpenProfile id={openId} ownId={ownId} isSuper={isSuper} onDone={() => setOpenId(null)} />
-        : null)}
-      {tab === 'members' && <div hidden={Boolean(openId)}><MemberSearch isSuper={isSuper} ownId={ownId} onOpen={setOpenId} /></div>}
-      {tab === 'requests' && matchmaker && <Requests ownId={ownId} />}
-      {tab === 'followups' && <FollowUps ownId={ownId} />}
-      {tab === 'photos' && <PhotoReview ownId={ownId} />}
-      {tab === 'grievances' && <Grievances ownId={ownId} />}
-      {tab === 'kyc' && <KycReview ownId={ownId} />}
-      {tab === 'settings' && isSuper && <Settings />}
-      {tab === 'photoAccess' && matchmaker && <PhotoAccess ownId={ownId} />}
-      {tab === 'reports' && <div hidden={Boolean(openId)}><Reports ownId={ownId} onOpenProfile={setOpenId} /></div>}
+      {reviewer && (
+        <>
+          {tab === 'dashboard' && <Dashboard onOpenStatus={(s) => { setStatus(s); setVisit((v) => v + 1); go('profiles'); }} />}
+          {tab === 'profiles' && <Profiles key={`${status}-${visit}`} ownId={ownId} isSuper={isSuper} initialStatus={status} />}
+          {(tab === 'members' || tab === 'reports') && (openId
+            ? <OpenProfile id={openId} ownId={ownId} isSuper={isSuper} onDone={() => setOpenId(null)} />
+            : null)}
+          {tab === 'members' && <div hidden={Boolean(openId)}><MemberSearch isSuper={isSuper} ownId={ownId} onOpen={setOpenId} /></div>}
+          {tab === 'requests' && matchmaker && <Requests ownId={ownId} />}
+          {tab === 'followups' && <FollowUps ownId={ownId} />}
+          {tab === 'photos' && <PhotoReview ownId={ownId} />}
+          {tab === 'grievances' && <Grievances ownId={ownId} />}
+          {tab === 'kyc' && <KycReview ownId={ownId} />}
+          {tab === 'settings' && isSuper && <Settings />}
+          {tab === 'photoAccess' && matchmaker && <PhotoAccess ownId={ownId} />}
+          {tab === 'reports' && <div hidden={Boolean(openId)}><Reports ownId={ownId} onOpenProfile={setOpenId} /></div>}
+        </>
+      )}
+      {tab === 'billing' && (isSuper || billingOnly) && <Billing ownId={ownId} />}
+      {tab === 'audit' && (isSuper || auditOnly) && <Audit />}
     </>
   );
 }
@@ -273,8 +360,8 @@ export default function App() {
   const signOut = <button className="btn-ghost" onClick={() => void supabase.auth.signOut()}>Sign out</button>;
   if (role?.userId !== userId) return <main className="admin-main">Checking access...</main>;
   if (role.error) return <main className="admin-main"><p className="alert-error">{role.error}</p>{signOut}</main>;
-  if (!isAllowedReviewRole(role.value)) {
-    return <main className="admin-main"><p className="alert-error">This account cannot review profiles.</p>{signOut}</main>;
+  if (!isAllowedStaffRole(role.value)) {
+    return <main className="admin-main"><p className="alert-error">This account has no Admin access.</p>{signOut}</main>;
   }
   return (
     <div className="admin-shell">

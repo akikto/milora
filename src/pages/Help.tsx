@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { supabase } from '../lib/supabase';
+import { friendlyError } from '../lib/errors';
 
 const CATEGORIES = [
   ['account', 'Account or login'], ['privacy', 'Privacy'], ['safety', 'Safety'], ['billing', 'Plan or payment'],
@@ -21,7 +22,7 @@ export default function HelpTickets({ userId }: { userId: string }) {
     const { data, error } = await supabase.from('grievance_tickets')
       .select('id, ticket_code, category, subject, status, resolution_note, sla_due_at, created_at')
       .eq('user_id', userId).order('created_at', { ascending: false }).limit(20);
-    if (error) setMessage(error.message);
+    if (error) setMessage(friendlyError(error.message));
     setTickets((data ?? []) as Ticket[]);
   }, [userId]);
 
@@ -40,7 +41,7 @@ export default function HelpTickets({ userId }: { userId: string }) {
       ticket_code: 'pending', user_id: userId, category: form.get('category'), subject, description,
     });
     setBusy(false);
-    if (error) return setMessage(error.message);
+    if (error) return setMessage(friendlyError(error.message));
     setWriting(false);
     setMessage('Ticket sent. Admin will reply within 48 hours.');
     await load();

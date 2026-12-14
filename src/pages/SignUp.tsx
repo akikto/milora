@@ -115,8 +115,8 @@ export default function SignUp({ onGoToLogin }: SignUpProps) {
       </p>
 
       <div className="trust-notice">
-        Email verification is active now. Phone OTP verification will be added
-        in the next phase.
+        We send a link to confirm your email. After you sign in, you can also verify
+        your phone number.
       </div>
 
       {!registrationEnabled && (

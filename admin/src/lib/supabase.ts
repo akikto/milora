@@ -37,6 +37,12 @@ export const ALLOWED_REVIEW_ROLES: ReadonlyArray<ReviewAdminRole> = [
   'super_admin',
 ];
 
+export type StaffRole = ReviewAdminRole | 'billing_admin' | 'auditor';
+
+export function isAllowedStaffRole(role: string | null | undefined): role is StaffRole {
+  return isAllowedReviewRole(role) || role === 'billing_admin' || role === 'auditor';
+}
+
 export function isAllowedReviewRole(
   role: string | null | undefined
 ): role is ReviewAdminRole {

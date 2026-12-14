@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import { supabase } from '../lib/supabase';
+import { friendlyError } from '../lib/errors';
 
 const BUCKET = 'profile-photos';
 const MAX_SIDE = 1080;
@@ -22,11 +23,14 @@ async function preparePhoto(file: File): Promise<{ blob: Blob; hash: string }> {
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(bitmap.width * scale);
   canvas.height = Math.round(bitmap.height * scale);
-  canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Could not process the image.');
+  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
 
   const tiny = document.createElement('canvas');
   tiny.width = 8; tiny.height = 8;
-  const tctx = tiny.getContext('2d')!;
+  const tctx = tiny.getContext('2d');
+  if (!tctx) throw new Error('Could not process the image.');
   tctx.drawImage(bitmap, 0, 0, 8, 8);
   const px = tctx.getImageData(0, 0, 8, 8).data;
   const gray: number[] = [];
@@ -67,13 +71,13 @@ export function MyPhotos({ userId }: { userId: string }) {
     const { data, error } = await supabase.from('profile_photos')
       .select('id, storage_path, is_primary, review_status, review_reason')
       .eq('profile_id', userId).is('deleted_at', null).order('created_at');
-    if (error) return setMessage(error.message);
+    if (error) return setMessage(friendlyError(error.message));
     const rows = (data ?? []) as OwnPhoto[];
     setPhotos(rows);
     try {
       setUrls(await signedUrls(rows.map((p) => p.storage_path), 300));
     } catch (err) {
-      setMessage(err instanceof Error ? err.message : 'Could not load your photos.');
+      setMessage(err instanceof Error ? friendlyError(err.message) : 'Could not load your photos.');
     }
   }, [userId]);
 
@@ -98,7 +102,7 @@ export function MyPhotos({ userId }: { userId: string }) {
       setMessage('Photo uploaded. Admin will review it before anyone else can see it.');
       await load();
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Upload failed.');
+      setMessage(error instanceof Error ? friendlyError(error.message) : 'Upload failed.');
     } finally {
       setBusy(false);
     }
@@ -107,14 +111,14 @@ export function MyPhotos({ userId }: { userId: string }) {
   async function remove(photo: OwnPhoto) {
     if (!window.confirm('Delete this photo?')) return;
     const { data, error } = await supabase.rpc('delete_my_photo', { p_photo: photo.id });
-    if (error) return setMessage(error.message);
+    if (error) return setMessage(friendlyError(error.message));
     await supabase.storage.from(BUCKET).remove([data as string]);
     await load();
   }
 
   async function makePrimary(photo: OwnPhoto) {
     const { error } = await supabase.rpc('set_primary_photo', { p_photo: photo.id });
-    if (error) setMessage(error.message);
+    if (error) setMessage(friendlyError(error.message));
     else await load();
   }
 
@@ -156,7 +160,7 @@ export function PhotoRequests() {
 
   const load = useCallback(async () => {
     const { data, error } = await supabase.rpc('my_photo_requests');
-    if (error) setMessage(error.message);
+    if (error) setMessage(friendlyError(error.message));
     setRows((data ?? []) as PhotoRequest[]);
   }, []);
 
@@ -165,7 +169,7 @@ export function PhotoRequests() {
   async function respond(row: PhotoRequest, accept: boolean) {
     if (!accept && !window.confirm(row.state === 'active' ? 'Stop this member seeing your photos?' : 'Decline this photo request?')) return;
     const { error } = await supabase.rpc('respond_photo_request', { p_grant: row.grant_id, p_accept: accept });
-    setMessage(error ? error.message : accept ? 'You agreed. Admin will confirm.' : 'Done.');
+    setMessage(error ? friendlyError(error.message) : accept ? 'You agreed. Admin will confirm.' : 'Done.');
     await load();
   }
 
@@ -197,7 +201,7 @@ export function ProfilePhotos({ ownerId, hasPhoto, userId, viewerCode }: { owner
     if (!hasPhoto) return setState('none');
     setMessage('');
     const { data, error } = await supabase.rpc('granted_photos', { p_owner: ownerId });
-    if (error) { setMessage(error.message); return setState('none'); }
+    if (error) { setMessage(friendlyError(error.message)); return setState('none'); }
     const rows = (data ?? []) as { storage_path: string }[];
     if (rows.length) {
       try {
@@ -207,7 +211,7 @@ export function ProfilePhotos({ ownerId, hasPhoto, userId, viewerCode }: { owner
         setUrls(resolved);
         return setState('shown');
       } catch (err) {
-        setMessage(err instanceof Error ? err.message : 'Could not load photos.');
+        setMessage(err instanceof Error ? friendlyError(err.message) : 'Could not load photos.');
         return setState('none');
       }
     }
@@ -221,7 +225,7 @@ export function ProfilePhotos({ ownerId, hasPhoto, userId, viewerCode }: { owner
 
   async function ask() {
     const { error } = await supabase.rpc('request_photo_access', { p_owner: ownerId });
-    setMessage(error ? error.message : 'Request sent. The member and Admin must both agree.');
+    setMessage(error ? friendlyError(error.message) : 'Request sent. The member and Admin must both agree.');
     await load();
   }
 
@@ -252,21 +256,25 @@ const REPORT_REASONS = [
 export function SafetyActions({ targetId, userId, onBlocked }: { targetId: string; userId: string; onBlocked: () => void }) {
   const [reporting, setReporting] = useState(false);
   const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
 
   async function block() {
     if (!window.confirm('Block this profile? You will not see each other, and any photo access ends.')) return;
     const { error } = await supabase.from('blocks').insert({ blocker_id: userId, blocked_id: targetId });
-    if (error) return setMessage(error.message);
+    if (error) return setMessage(friendlyError(error.message));
     onBlocked();
   }
 
   async function report(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy) return;
     const form = new FormData(event.currentTarget);
+    setBusy(true);
     const { error } = await supabase.from('reports').insert({
       reporter_id: userId, reported_id: targetId, category: form.get('category'), details: String(form.get('details') ?? '').trim(),
     });
-    setMessage(error ? error.message : 'Report sent. Admin will look into it. The member is not told who reported.');
+    setBusy(false);
+    setMessage(error ? friendlyError(error.message) : 'Report sent. Admin will look into it. The member is not told who reported.');
     if (!error) setReporting(false);
   }
 
@@ -281,7 +289,7 @@ export function SafetyActions({ targetId, userId, onBlocked }: { targetId: strin
           </select></label></div>
           <div className="field"><label>What happened<textarea name="details" minLength={10} maxLength={1000} required /></label></div>
           <div className="btn-row">
-            <button className="btn-primary">Send report</button>
+            <button className="btn-primary" disabled={busy}>{busy ? 'Sending...' : 'Send report'}</button>
             <button type="button" className="btn-secondary" onClick={() => setReporting(false)}>Cancel</button>
           </div>
         </form>
@@ -297,7 +305,7 @@ export function SafetyActions({ targetId, userId, onBlocked }: { targetId: strin
 
 interface Blocked { profile_id: string; public_code: string; display_name: string }
 
-export function AccountActions({ userId }: { userId: string }) {
+export function AccountActions({ userId, onStatusUpdated }: { userId: string; onStatusUpdated?: () => void }) {
   const [blocked, setBlocked] = useState<Blocked[]>([]);
   const [message, setMessage] = useState('');
 
@@ -310,7 +318,7 @@ export function AccountActions({ userId }: { userId: string }) {
 
   async function unblock(id: string) {
     const { error } = await supabase.from('blocks').delete().eq('blocker_id', userId).eq('blocked_id', id);
-    setMessage(error ? error.message : 'Unblocked.');
+    setMessage(error ? friendlyError(error.message) : 'Unblocked.');
     await load();
   }
 
@@ -318,7 +326,8 @@ export function AccountActions({ userId }: { userId: string }) {
     if (status === 'paused' && !window.confirm('Pause your profile? Others will not see you until you resume.')) return;
     if (status === 'deletion_requested' && window.prompt('This asks Admin to delete your account. Type DELETE to confirm.') !== 'DELETE') return;
     const { error } = await supabase.from('profiles').update({ status }).eq('id', userId);
-    if (error) setMessage(error.message);
+    if (error) setMessage(friendlyError(error.message));
+    else if (onStatusUpdated) onStatusUpdated();
     else window.location.reload();
   }
 

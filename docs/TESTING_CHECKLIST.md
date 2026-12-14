@@ -142,3 +142,17 @@ npm run android:open     # Android Studio খুলবে → Run
 - [ ] Play Console-এর Data safety ফর্ম: name, phone, email, photos, ID collect করা হয়
 - [ ] Supabase backup চালু (Pro plan) আর একবার restore করে দেখা
 - [ ] আসল project-এ আলাদা করে `db push` আর ধাপ ৩–৫
+
+## ১৫. ডিসেম্বর ২০২৬-এর সংশোধন ও নতুন ফিচার
+পুরোনো database-এ শুধু `supabase/setup-parts/part5.sql` একবার চালান (বা `npx supabase db push`)।
+- [ ] Admin: deleted বা deletion requested profile খুললে Approve/Reject বোতাম নেই, সতর্কবার্তা দেখায়
+- [ ] Member B, member A-কে block করলে A-র খোলা request "closed" হয়ে যায়
+- [ ] Suspend করা member-এর request-এ Admin "Start review" চাপলে আটকায়, শুধু Close চলে
+- [ ] Discover-এ বয়স আজকের তারিখে জন্মতারিখ থেকে আসে; "Sort by: Newest first" কাজ করে; ৭ দিনের নতুন profile-এ "New" লেখা
+- [ ] Shortlist-এ "Add a private note" → লিখে Save → আবার খুললে দেখায়
+- [ ] My profile → "When can Admin contact you?" ভরে Save → Admin-এর Contact request-এ "Availability" দেখায়
+- [ ] Request পাঠানোর ফর্মে "Contact me by" আগে থেকে ওই পছন্দ নিয়ে আসে
+- [ ] My profile-এ "Profile strength" শতাংশ আর পরের ৩টে কাজ দেখায়
+- [ ] ১৪ দিন পেরোনো request member-এর Requests-এ "expired" দেখায়, Call/Cancel বোতাম থাকে না
+- [ ] Admin Dashboard-এ "Past expiry" > 0 হলে "Mark N expired" বোতাম → চাপলে সংখ্যা ০ হয়, member notification পায়
+- [ ] ভুল হলে লাল বাক্সে সহজ ভাষায় লেখা আসে (যেমন "You already have an open request for this profile.")

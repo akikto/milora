@@ -411,3 +411,20 @@ th {
 
 html { background: var(--bg); }
 body { min-height: 100vh; }
+
+/* Inputs placed straight in a toolbar (search boxes, Settings) look like form fields. */
+.toolbar input:not([type='checkbox']),
+.toolbar select {
+  min-height: 42px;
+  min-width: 170px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1.5px solid var(--line);
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.92rem;
+}
+:focus-visible { outline: 3px solid var(--accent, #7a0e44); outline-offset: 2px; }
+.toolbar label { display: inline-flex; align-items: center; gap: 6px; font-size: 0.9rem; }
+.toolbar input[type='checkbox'] { width: 18px; height: 18px; }

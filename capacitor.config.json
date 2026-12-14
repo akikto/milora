@@ -1,1 +1,12 @@
-{ "appId": "in.milora.app", "appName": "MiLora", "webDir": "web" }
+{
+  "appId": "in.milora.app",
+  "appName": "MiLora",
+  "webDir": "web",
+  "plugins": {
+    "SystemBars": {
+      "style": "DARK",
+      "insetsHandling": "css",
+      "initialViewportFitValueHint": "cover"
+    }
+  }
+}

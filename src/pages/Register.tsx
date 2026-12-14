@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { User } from '@supabase/supabase-js';
 import LegalLink from './Legal';
+import { toE164 } from './Verify';
 import {
   CURRENT_POLICY_VERSION,
   supabase,
@@ -13,6 +14,7 @@ import {
 interface RegisterProps {
   user: User;
   existingStatus: AccountStatus | null;
+  onCancel?: () => void;
   onSubmitted: () => void;
 }
 
@@ -52,7 +54,7 @@ const REQUIRED_POLICY_TYPES: ReadonlyArray<PolicyType> = [
 interface RegistrationForm {
   display_name: string;
   legal_name: string;
-  gender: GenderType;
+  gender: GenderType | '';
   dob: string;
   phone: string;
 
@@ -70,6 +72,7 @@ interface RegistrationForm {
   income_amount: string;
   income_currency: string;
   income_period: '' | 'monthly' | 'annual';
+  parent_occupations_optional: string;
   family_type: string;
   siblings_summary: string;
   food_preference: string;
@@ -106,7 +109,7 @@ interface RegistrationForm {
 const DEFAULT_FORM: RegistrationForm = {
   display_name: '',
   legal_name: '',
-  gender: 'female',
+  gender: '',
   dob: '',
   phone: '',
   height_cm: '',
@@ -123,6 +126,7 @@ const DEFAULT_FORM: RegistrationForm = {
   income_amount: '',
   income_currency: 'INR',
   income_period: '',
+  parent_occupations_optional: '',
   family_type: '',
   siblings_summary: '',
   food_preference: '',
@@ -160,9 +164,12 @@ function calculateAge(dobIso: string): number | null {
   if (year < 1920 || month < 1 || month > 12 || day < 1 || day > 31) {
     return null;
   }
-  // Rejects dates that do not exist, such as 31 February.
   const check = new Date(year, month - 1, day);
-  if (check.getFullYear() !== year || check.getMonth() !== month - 1 || check.getDate() !== day) {
+  if (
+    check.getFullYear() !== year ||
+    check.getMonth() !== month - 1 ||
+    check.getDate() !== day
+  ) {
     return null;
   }
   const now = new Date();
@@ -187,11 +194,15 @@ function draftStorageKey(userId: string): string {
 export default function Register({
   user,
   existingStatus,
+  onCancel,
   onSubmitted,
 }: RegisterProps) {
+  const isApprovedEdit = existingStatus === 'approved';
   const [wizardStep, setWizardStep] = useState<number>(0);
   const [form, setForm] = useState<RegistrationForm>(DEFAULT_FORM);
   const [locations, setLocations] = useState<LocationOption[]>([]);
+  const [reviewNote, setReviewNote] = useState<string | null>(null);
+  const [savedPhone, setSavedPhone] = useState<string | null>(null);
 
   const [hydrating, setHydrating] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -220,6 +231,7 @@ export default function Register({
         addrRes,
         consentRes,
         policyRes,
+        noteRes,
       ] = await Promise.all([
         supabase
           .from('locations_master')
@@ -259,12 +271,19 @@ export default function Register({
           .select('policy_type')
           .eq('user_id', user.id)
           .eq('policy_version', CURRENT_POLICY_VERSION),
+        // Members cannot read the notes table, so the latest reason comes from a safe function.
+        existingStatus === 'changes_requested'
+          ? supabase.rpc('my_latest_review_note')
+          : Promise.resolve({ data: null }),
       ]);
 
       if (!active) return;
 
       if (locRes.data) {
         setLocations(locRes.data as LocationOption[]);
+      }
+      if (typeof noteRes.data === 'string' && noteRes.data.trim()) {
+        setReviewNote(noteRes.data);
       }
 
       let merged: RegistrationForm = { ...DEFAULT_FORM };
@@ -287,7 +306,10 @@ export default function Register({
         merged.state = profRes.data.state ?? merged.state;
         merged.district = profRes.data.district ?? merged.district;
         merged.city_town = profRes.data.city_town ?? merged.city_town;
-        if (profRes.data.status === 'submitted_for_review') {
+        if (
+          profRes.data.status === 'submitted_for_review' ||
+          profRes.data.status === 'approved'
+        ) {
           nextStates.submitted_for_review = 'saved';
         }
       }
@@ -296,6 +318,7 @@ export default function Register({
         nextStates.user_contacts_private = 'saved';
         merged.legal_name = contactRes.data.legal_name ?? merged.legal_name;
         merged.phone = contactRes.data.phone ?? merged.phone;
+        setSavedPhone(contactRes.data.phone ?? null);
         merged.dob = contactRes.data.dob ?? merged.dob;
       }
 
@@ -322,6 +345,8 @@ export default function Register({
             : '';
         merged.income_currency = b.income_currency ?? 'INR';
         merged.income_period = b.income_period ?? '';
+        merged.parent_occupations_optional =
+          b.parent_occupations_optional ?? '';
         merged.family_type = b.family_type ?? '';
         merged.siblings_summary = b.siblings_summary ?? '';
         merged.food_preference = b.food_preference ?? '';
@@ -377,14 +402,17 @@ export default function Register({
         }
       }
 
-      // The local draft is applied last so unsaved edits survive a page refresh.
+      // Apply unsaved device draft on top, but preserve locked identity fields if already approved
       try {
         const rawDraft = localStorage.getItem(draftStorageKey(user.id));
         if (rawDraft) {
-          merged = {
-            ...merged,
-            ...(JSON.parse(rawDraft) as Partial<RegistrationForm>),
-          };
+          const parsed = JSON.parse(rawDraft) as Partial<RegistrationForm>;
+          if (isApprovedEdit) {
+            delete parsed.legal_name;
+            delete parsed.gender;
+            delete parsed.dob;
+          }
+          merged = { ...merged, ...parsed };
         }
       } catch {
         // Ignore corrupt local draft
@@ -398,7 +426,7 @@ export default function Register({
     return () => {
       active = false;
     };
-  }, [user.id]);
+  }, [user.id, existingStatus, isApprovedEdit]);
 
   useEffect(() => {
     if (hydrating) return;
@@ -420,6 +448,9 @@ export default function Register({
     if (stepIndex === 0) {
       if (!form.display_name.trim()) return 'Enter a public display name.';
       if (!form.legal_name.trim()) return 'Enter your legal full name.';
+      if (form.gender !== 'female' && form.gender !== 'male') {
+        return 'Select your gender.';
+      }
       if (!form.dob) return 'Enter your date of birth.';
       const age = calculateAge(form.dob);
       if (age === null) return 'Enter a valid date of birth.';
@@ -514,8 +545,8 @@ export default function Register({
     }
 
     const age = calculateAge(form.dob);
-    if (age === null) {
-      setError('Invalid date of birth.');
+    if (age === null || (form.gender !== 'female' && form.gender !== 'male')) {
+      setError('Invalid personal identity details.');
       return;
     }
 
@@ -525,10 +556,13 @@ export default function Register({
       return;
     }
 
+    // Keep the stored number as it is when only its format differs, so a verified phone stays verified.
+    const normalizedPhone =
+      savedPhone && toE164(savedPhone) === toE164(form.phone) ? savedPhone : toE164(form.phone);
     setSubmitting(true);
 
     try {
-      // STEP 1: profiles (insert if new, update if existing — never touch public_code)
+      // STEP 1: profiles (never modify gender/age after approval)
       const localityPublic =
         form.show_locality_publicly && form.locality.trim()
           ? form.locality.trim()
@@ -564,18 +598,21 @@ export default function Register({
           throw new Error(`Step 1 (profiles): ${profileInsertError.message}`);
         }
       } else {
+        const updatePayload: Record<string, unknown> = {
+          display_name: form.display_name.trim(),
+          country: form.country.trim(),
+          state: form.state.trim(),
+          district: form.district.trim(),
+          city_town: form.city_town.trim(),
+          locality_public: localityPublic,
+        };
+        if (!isApprovedEdit) {
+          updatePayload.gender = form.gender;
+          updatePayload.age_years = age;
+        }
         const { error: profileUpdateError } = await supabase
           .from('profiles')
-          .update({
-            display_name: form.display_name.trim(),
-            gender: form.gender,
-            age_years: age,
-            country: form.country.trim(),
-            state: form.state.trim(),
-            district: form.district.trim(),
-            city_town: form.city_town.trim(),
-            locality_public: localityPublic,
-          })
+          .update(updatePayload)
           .eq('id', user.id);
         if (profileUpdateError) {
           markStep('profiles', 'failed');
@@ -584,19 +621,27 @@ export default function Register({
       }
       markStep('profiles', 'saved');
 
-      // STEP 2: user_contacts_private (server trigger enforces Male 21+, Female 18+)
-      const { error: contactsError } = await supabase
-        .from('user_contacts_private')
-        .upsert(
+      // STEP 2: user_contacts_private (locked fields omitted if already approved)
+      let contactsError = null;
+      if (isApprovedEdit) {
+        const res = await supabase
+          .from('user_contacts_private')
+          .update({ email: userEmail, phone: normalizedPhone })
+          .eq('user_id', user.id);
+        contactsError = res.error;
+      } else {
+        const res = await supabase.from('user_contacts_private').upsert(
           {
             user_id: user.id,
             legal_name: form.legal_name.trim(),
             email: userEmail,
-            phone: form.phone.trim(),
+            phone: normalizedPhone,
             dob: form.dob,
           },
           { onConflict: 'user_id' }
         );
+        contactsError = res.error;
+      }
 
       if (contactsError) {
         markStep('user_contacts_private', 'failed');
@@ -644,6 +689,9 @@ export default function Register({
             income_currency: form.income_currency.trim() || 'INR',
             income_period: incomePeriod,
             income_annual_normalized: normalizedAnnualIncome,
+            parent_occupations_optional: emptyToNull(
+              form.parent_occupations_optional
+            ),
             family_type: emptyToNull(form.family_type),
             siblings_summary: emptyToNull(form.siblings_summary),
             food_preference: emptyToNull(form.food_preference),
@@ -696,7 +744,7 @@ export default function Register({
       }
       markStep('profile_addresses', 'saved');
 
-      // STEP 5: consent_logs (append-only; skip rows already recorded with same state)
+      // STEP 5: consent_logs
       const desiredConsents: Array<{ purpose: string; granted: boolean }> = [
         { purpose: 'profile_processing', granted: form.consent_profile_processing },
         { purpose: 'community_visibility', granted: form.show_community },
@@ -746,7 +794,7 @@ export default function Register({
       }
       markStep('consent_logs', 'saved');
 
-      // STEP 6: policy_acceptances (append-only; insert only missing policy types)
+      // STEP 6: policy_acceptances
       const { data: existingPolicies, error: existingPoliciesError } =
         await supabase
           .from('policy_acceptances')
@@ -786,17 +834,19 @@ export default function Register({
       }
       markStep('policy_acceptances', 'saved');
 
-      // STEP 7: Update profiles.status -> submitted_for_review
-      const { error: submitStatusError } = await supabase
-        .from('profiles')
-        .update({ status: 'submitted_for_review' })
-        .eq('id', user.id);
+      // STEP 7: Update status to submitted_for_review (skip if already approved)
+      if (!isApprovedEdit) {
+        const { error: submitStatusError } = await supabase
+          .from('profiles')
+          .update({ status: 'submitted_for_review' })
+          .eq('id', user.id);
 
-      if (submitStatusError) {
-        markStep('submitted_for_review', 'failed');
-        throw new Error(
-          `Step 7 (submit status): ${submitStatusError.message}`
-        );
+        if (submitStatusError) {
+          markStep('submitted_for_review', 'failed');
+          throw new Error(
+            `Step 7 (submit status): ${submitStatusError.message}`
+          );
+        }
       }
       markStep('submitted_for_review', 'saved');
 
@@ -818,6 +868,36 @@ export default function Register({
     } finally {
       setSubmitting(false);
     }
+  }
+
+  async function deleteAccount() {
+    const prompt = existingStatus
+      ? 'This asks Admin to delete your account and erase your details. Type DELETE to confirm.'
+      : 'This deletes your MiLora sign-in now. Type DELETE to confirm.';
+    if (window.prompt(prompt) !== 'DELETE') return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      localStorage.removeItem(draftStorageKey(user.id));
+    } catch {
+      // Ignore storage errors
+    }
+    if (existingStatus) {
+      // A profile exists, so a super admin erases it after the request.
+      const { error: requestError } = await supabase.from('profiles').update({ status: 'deletion_requested' }).eq('id', user.id);
+      setSubmitting(false);
+      if (requestError) setError(requestError.message);
+      else onSubmitted();
+      return;
+    }
+    // No profile yet: the sign-in account itself can be removed straight away.
+    const { error: deleteError } = await supabase.functions.invoke('delete-my-account', { method: 'POST' });
+    setSubmitting(false);
+    if (deleteError) {
+      setError('Could not delete your sign-in right now. Please try again later or call Admin.');
+      return;
+    }
+    await supabase.auth.signOut();
   }
 
   const computedAge = form.dob ? calculateAge(form.dob) : null;
@@ -842,11 +922,46 @@ export default function Register({
 
   return (
     <section className="card">
-      <h2>
-        {existingStatus === 'changes_requested'
-          ? 'Update your profile for review'
-          : 'Complete your MiLora registration'}
-      </h2>
+      <div className="field-header">
+        <h2>
+          {isApprovedEdit
+            ? 'Edit your profile'
+            : existingStatus === 'changes_requested'
+              ? 'Update your profile for review'
+              : 'Complete your MiLora registration'}
+        </h2>
+        {onCancel && (
+          <button
+            type="button"
+            className="btn-link"
+            onClick={() => {
+              // Unsaved edits are thrown away, so the next edit starts from the saved profile.
+              try {
+                localStorage.removeItem(draftStorageKey(user.id));
+              } catch {
+                // Ignore storage errors
+              }
+              onCancel();
+            }}
+          >
+            Cancel
+          </button>
+        )}
+      </div>
+
+      {reviewNote && (
+        <p className="alert-error" role="status">
+          <strong>Requested changes:</strong> {reviewNote}
+        </p>
+      )}
+
+      {isApprovedEdit && (
+        <p className="trust-notice">
+          Changes show on your profile straight away. Do not add phone numbers,
+          emails or links. Admin shares contact details only after both sides agree.
+        </p>
+      )}
+
       <p className="muted">
         Every field is labelled <strong>Public</strong> (shown on approved
         cards) or <strong>Private</strong> (Owner and authorised Admin only).
@@ -913,6 +1028,7 @@ export default function Register({
                 id="reg-legal-name"
                 type="text"
                 required
+                disabled={isApprovedEdit}
                 value={form.legal_name}
                 onChange={(e) => updateField('legal_name', e.target.value)}
                 placeholder="Name as on government ID"
@@ -929,11 +1045,13 @@ export default function Register({
                 </div>
                 <select
                   id="reg-gender"
+                  disabled={isApprovedEdit}
                   value={form.gender}
                   onChange={(e) =>
-                    updateField('gender', e.target.value as GenderType)
+                    updateField('gender', e.target.value as GenderType | '')
                   }
                 >
+                  <option value="">Select gender</option>
                   <option value="female">Female (18+)</option>
                   <option value="male">Male (21+)</option>
                 </select>
@@ -950,6 +1068,7 @@ export default function Register({
                   id="reg-dob"
                   type="date"
                   required
+                  disabled={isApprovedEdit}
                   value={form.dob}
                   onChange={(e) => updateField('dob', e.target.value)}
                 />
@@ -1262,16 +1381,108 @@ export default function Register({
               </div>
             </div>
 
+            <div className="grid-2">
+              <div className="field">
+                <div className="field-header">
+                  <label htmlFor="reg-parents">Parents' occupations</label>
+                  <span className="badge badge-optional">Optional</span>
+                </div>
+                <input
+                  id="reg-parents"
+                  type="text"
+                  value={form.parent_occupations_optional}
+                  onChange={(e) =>
+                    updateField('parent_occupations_optional', e.target.value)
+                  }
+                  placeholder="e.g. Father retired, Mother homemaker"
+                />
+              </div>
+
+              <div className="field">
+                <div className="field-header">
+                  <label htmlFor="reg-siblings">Siblings summary</label>
+                  <span className="badge badge-optional">Optional</span>
+                </div>
+                <input
+                  id="reg-siblings"
+                  type="text"
+                  value={form.siblings_summary}
+                  onChange={(e) =>
+                    updateField('siblings_summary', e.target.value)
+                  }
+                  placeholder="e.g. 1 younger sister"
+                />
+              </div>
+            </div>
+
+            <div className="grid-2">
+              <div className="field">
+                <div className="field-header">
+                  <label htmlFor="reg-food">Food preference</label>
+                  <span className="badge badge-optional">Optional</span>
+                </div>
+                <input
+                  id="reg-food"
+                  type="text"
+                  value={form.food_preference}
+                  onChange={(e) =>
+                    updateField('food_preference', e.target.value)
+                  }
+                  placeholder="Vegetarian, Non-vegetarian, Eggetarian"
+                />
+              </div>
+
+              <div className="field">
+                <div className="field-header">
+                  <label htmlFor="reg-hobbies">Hobbies &amp; interests</label>
+                  <span className="badge badge-optional">Optional</span>
+                </div>
+                <input
+                  id="reg-hobbies"
+                  type="text"
+                  value={form.hobbies}
+                  onChange={(e) => updateField('hobbies', e.target.value)}
+                  placeholder="Reading, music, travel"
+                />
+              </div>
+            </div>
+
             <div className="field">
               <div className="field-header">
-                <label htmlFor="reg-about">About me &amp; expectations</label>
+                <label htmlFor="reg-about">About me</label>
                 <span className="badge badge-optional">Optional</span>
               </div>
               <textarea
                 id="reg-about"
                 value={form.about_me}
                 onChange={(e) => updateField('about_me', e.target.value)}
-                placeholder="Share your background, lifestyle, and partner expectations. Never include phone numbers, emails, or dowry requests."
+                placeholder="Share your background and lifestyle. Never include phone numbers, emails, or dowry requests."
+              />
+            </div>
+
+            <div className="field">
+              <div className="field-header">
+                <label htmlFor="reg-future">Future plans</label>
+                <span className="badge badge-optional">Optional</span>
+              </div>
+              <textarea
+                id="reg-future"
+                value={form.future_plans}
+                onChange={(e) => updateField('future_plans', e.target.value)}
+                placeholder="Career or relocation plans after marriage"
+              />
+            </div>
+
+            <div className="field">
+              <div className="field-header">
+                <label htmlFor="reg-expectations">Partner expectations</label>
+                <span className="badge badge-optional">Optional</span>
+              </div>
+              <textarea
+                id="reg-expectations"
+                value={form.expectations}
+                onChange={(e) => updateField('expectations', e.target.value)}
+                placeholder="What you look for in a partner (zero tolerance for dowry)"
               />
             </div>
 
@@ -1624,14 +1835,23 @@ export default function Register({
           ) : (
             <button type="submit" className="btn-primary" disabled={submitting}>
               {submitting
-                ? 'Saving and submitting...'
-                : hasPartialProgress
-                  ? 'Retry & resume submission'
-                  : 'Submit for Admin review'}
+                ? 'Saving...'
+                : isApprovedEdit
+                  ? 'Save changes'
+                  : hasPartialProgress
+                    ? 'Retry & resume submission'
+                    : 'Submit for Admin review'}
             </button>
           )}
         </div>
       </form>
+      {!isApprovedEdit && (
+        <p>
+          <button type="button" className="btn-link" disabled={submitting} onClick={() => void deleteAccount()}>
+            Delete my account
+          </button>
+        </p>
+      )}
     </section>
   );
 }

@@ -76,9 +76,26 @@ def write_splash() -> None:
     print(f'Splash images replaced: {len(splashes)}')
 
 
+def tint_status_bar() -> None:
+    """Older Android versions draw a separate status bar; make it MiLora magenta so the light icons stay readable."""
+    styles = RES / 'values' / 'styles.xml'
+    if not styles.exists():
+        return
+    xml = styles.read_text(encoding='utf-8')
+    marker = '<style name="AppTheme.NoActionBar"'
+    start = xml.find(marker)
+    if start == -1 or 'android:statusBarColor' in xml:
+        return
+    end = xml.find('</style>', start)
+    item = '        <item name="android:statusBarColor">#7A0E44</item>\n    '
+    styles.write_text(xml[:end] + item + xml[end:], encoding='utf-8')
+    print('Status bar colour set.')
+
+
 if __name__ == '__main__':
     if not RES.exists():
         raise SystemExit('android/ not found. Run `npx cap add android` first.')
     write_icons()
     write_splash()
+    tint_status_bar()
     print('MiLora icons written.')

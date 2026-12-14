@@ -8,6 +8,7 @@ import Register from './pages/Register';
 import ReviewStatus from './pages/ReviewStatus';
 import Member from './pages/Member';
 import { VerifyPhone } from './pages/Verify';
+import Notifications from './pages/Notifications';
 
 export default function App() {
   const [session, setSession] = useState<Session | null>(null);
@@ -66,23 +67,38 @@ export default function App() {
       return (
         <>
           <VerifyPhone key={profile?.updated_at ?? 'new'} userId={session.user.id} />
-          <Register user={session.user} existingStatus={profile?.status ?? null}
-            onSubmitted={() => { setEditing(false); void loadProfile(session.user.id); }} />
+          <Register
+            user={session.user}
+            existingStatus={profile?.status ?? null}
+            onCancel={profile && profile.status !== 'profile_incomplete' ? () => setEditing(false) : undefined}
+            onSubmitted={() => { setEditing(false); void loadProfile(session.user.id); }}
+          />
         </>
       );
     }
+    if (profile.status === 'deleted') {
+      return (
+        <section className="card">
+          <h2>Account deleted</h2>
+          <p className="muted">This account has been erased and closed. Thank you for using MiLora.</p>
+          <button type="button" className="btn-primary" onClick={signOut}>Sign out</button>
+        </section>
+      );
+    }
+    const refresh = () => void loadProfile(session.user.id);
     const status = (
       <>
-        <VerifyPhone key={profile?.updated_at ?? 'new'} userId={session.user.id} />
+        <VerifyPhone key={profile?.updated_at ?? 'new'} userId={session.user.id} onVerified={refresh} />
         <ReviewStatus profile={profile} userEmail={session.user.email ?? ''}
-          onRefresh={() => void loadProfile(session.user.id)} onEditProfile={() => setEditing(true)} onSignOut={signOut} />
+          onRefresh={refresh} onEditProfile={() => setEditing(true)} onSignOut={signOut} />
+        <Notifications userId={session.user.id} />
       </>
     );
     if (profile.status === 'paused') {
       const resume = async () => {
         const { error: resumeError } = await supabase.from('profiles').update({ status: 'approved' }).eq('id', session.user.id);
         if (resumeError) setError(resumeError.message);
-        else void loadProfile(session.user.id);
+        else refresh();
       };
       return (
         <>
@@ -94,7 +110,9 @@ export default function App() {
         </>
       );
     }
-    return profile.status === 'approved' ? <Member userId={session.user.id}>{status}</Member> : status;
+    return profile.status === 'approved'
+      ? <Member userId={session.user.id} onProfileChanged={refresh}>{status}</Member>
+      : status;
   }
 
   return (

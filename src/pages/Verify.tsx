@@ -3,7 +3,8 @@ import { supabase } from '../lib/supabase';
 
 // Turns the number the member typed into the +country format Supabase Auth expects (India by default).
 export function toE164(raw: string): string {
-  const digits = raw.replace(/\D/g, '');
+  let digits = raw.replace(/\D/g, '');
+  if (digits.startsWith('00')) digits = digits.slice(2);
   if (digits.length === 10) return `+91${digits}`;
   if (digits.length === 11 && digits.startsWith('0')) return `+91${digits.slice(1)}`;
   return `+${digits}`;
@@ -29,12 +30,6 @@ export function VerifyPhone({ userId, onVerified }: { userId: string; onVerified
   }, [userId]);
 
   useEffect(() => { void load(); }, [load]);
-  // During registration the phone is saved later, so look again until it appears.
-  useEffect(() => {
-    if (phone) return undefined;
-    const timer = window.setInterval(() => { void load(); }, 10000);
-    return () => window.clearInterval(timer);
-  }, [phone, load]);
 
   async function send() {
     if (!phone) return;
@@ -104,7 +99,12 @@ async function cleanDocument(file: File): Promise<{ blob: Blob; ext: string; typ
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(bitmap.width * scale);
   canvas.height = Math.round(bitmap.height * scale);
-  canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    bitmap.close();
+    throw new Error('Could not process the image.');
+  }
+  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
   bitmap.close();
   const blob = await new Promise<Blob>((resolve, reject) =>
     canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Could not process the image.'))), 'image/jpeg', 0.9));

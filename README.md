@@ -50,12 +50,18 @@ Sign up, login, registration, review status, plan বাছাই (Call Admin), 
 
 Admin: Dashboard (সংখ্যা ও কাজের তালিকা), Review queue, Member search (phone/email/PIN দিয়ে খোঁজা শুধু super_admin, log হয়), Contact requests (ধাপে ধাপে সম্মতি, call log, status history), Follow-ups, Photo review, Photo access, Reports, Help tickets (৪৮ ঘণ্টার SLA), ID checks, account মোছা, Settings (switch, Admin-এর নম্বর, staff role)। সব Admin-কে two-factor login (authenticator app) করতে হয়।
 
+নতুন (ডিসেম্বর ২০২৬): Admin কখন ফোন করবে তার দিন-সময় ও পছন্দের মাধ্যম, Profile strength চেকলিস্ট, Shortlist-এ নিজের গোপন note, Discover-এ "Newest first" ও "New" চিহ্ন, Admin Dashboard থেকে মেয়াদ পেরোনো সব request একসাথে বন্ধ করা। In-app notification, saved search, partner preference ফিল্টার, payment ও refund ইতিহাস আগেই আছে।
+
 ## Plan চালু করা
 টাকা bank/UPI app-এ যাচাই করে Admin Dashboard-এ profile খুলুন, transaction ID লিখে Activate চাপুন (শুধু super_admin)।
 
 ## এখনো যা নেই
-Notification (push/SMS), Saved search, partner-preference match score, payment ও refund ইতিহাসের পাতা।
+Push বা SMS notification (Firebase/SMS service লাগবে), match score (ইচ্ছে করেই রাখা হয়নি)।
 `docs/pending-modules/` এর পুরোনো Razorpay file চালাবেন না।
+
+## আপডেট করা (আগে থেকে database চালু থাকলে)
+`npx supabase db push` চালান, অথবা Supabase SQL Editor-এ শুধু `supabase/setup-parts/part5.sql` একবার চালান। নতুন project-এ আগের মতো `ALL_IN_ONE.sql` বা part 1–5।
+বয়স প্রতিদিন নিজে থেকে ঠিক রাখতে চাইলে Supabase → Database → Extensions থেকে `pg_cron` চালু করে part5 আবার চালান (না করলেও Discover-এ বয়স ঠিক দেখায়; Admin Dashboard খুললেও ঠিক হয়)।
 
 ## ছবি
 Migration `20260108000000_photos_reports_blocks.sql` নিজেই private bucket `profile-photos` বানায় (৫ MB, jpg/png/webp)। Bucket কখনো public করবেন না। দেখার link ৬০ সেকেন্ড পরে কাজ করে না, তাই অনুমতি বন্ধ করলে এক মিনিটের মধ্যে ছবি আর খোলে না। দেখার সময় ছবির ওপর দর্শকের code ও সময় লেখা থাকে; এটা পর্দায় বসানো, ছবির ফাইলে নয়। ফাইলেই watermark আর server-এ hash চাইলে পরে একটা Supabase Edge Function লাগবে।

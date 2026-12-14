@@ -26,14 +26,28 @@ export function Dashboard({ onOpenStatus }: { onOpenStatus: (status: AccountStat
   const [to, setTo] = useState(indiaToday());
   const [stats, setStats] = useState<Stats | null>(null);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [closing, setClosing] = useState(false);
 
   const load = useCallback(async () => {
+    // Keeps stored ages current for Admin search (members already see today's age). Errors here are not shown.
+    await supabase.rpc('refresh_member_ages');
     const { data, error: rpcError } = await supabase.rpc('admin_dashboard_stats', { p_from: from || null, p_to: to || null });
     setError(rpcError?.message ?? '');
     if (!rpcError) setStats(data as Stats);
   }, [from, to]);
 
   useEffect(() => { void load(); }, [load]);
+
+  async function closeExpired() {
+    if (!window.confirm('Mark every request that is past its 14-day limit as expired? Members are told in the app.')) return;
+    setClosing(true);
+    const { data, error: rpcError } = await supabase.rpc('admin_expire_requests');
+    setClosing(false);
+    if (rpcError) return setError(rpcError.message);
+    setNotice(`${Number(data ?? 0)} request(s) marked expired.`);
+    await load();
+  }
 
   const n = (key: string) => Number(stats?.[key] ?? 0);
   const group = (key: string) => (stats?.[key] ?? {}) as Record<string, number>;
@@ -48,6 +62,7 @@ export function Dashboard({ onOpenStatus }: { onOpenStatus: (status: AccountStat
         <button className="btn-ghost" onClick={() => void load()}>Refresh</button>
       </div>
       {error && <p className="alert-error" role="alert">{error}</p>}
+      {notice && <p className="alert-success" role="status">{notice}</p>}
       {stats && (
         <>
           <h2>Members</h2>
@@ -58,6 +73,7 @@ export function Dashboard({ onOpenStatus }: { onOpenStatus: (status: AccountStat
             <Tile label="Changes requested" value={byStatus.changes_requested ?? 0} hint="Waiting for the member to edit" />
             <Tile label="Rejected" value={byStatus.rejected ?? 0} hint="Currently rejected" />
             <Tile label="Suspended" value={byStatus.suspended ?? 0} hint="Currently suspended" />
+            <Tile label="Deletion requests" value={byStatus.deletion_requested ?? 0} hint="Members waiting for a super admin to erase their account" tone="danger" />
             <Tile label="New registrations" value={n('new_registrations')} hint="Accounts created in the selected dates" />
             <Tile label="Approved in range" value={n('approved_in_range')} hint="Approved in the selected dates" />
           </div>
@@ -71,6 +87,11 @@ export function Dashboard({ onOpenStatus }: { onOpenStatus: (status: AccountStat
             <Tile label="Open requests" value={n('requests_open')} hint="Contact requests not finished and not expired" />
             <Tile label="Unassigned requests" value={n('requests_unassigned')} hint="Open requests no admin has picked up" tone="warn" />
             <Tile label="Past expiry" value={n('requests_past_expiry')} hint="Expired but not closed; close them" tone="danger" />
+            {n('requests_past_expiry') > 0 && (
+              <button className="btn-warn" disabled={closing} onClick={() => void closeExpired()}>
+                {closing ? 'Closing...' : `Mark ${n('requests_past_expiry')} expired`}
+              </button>
+            )}
             <Tile label="New requests" value={n('requests_new')} hint="Requests sent in the selected dates" />
             <Tile label="Introductions done" value={n('introductions_in_range')} hint="Completed in the selected dates" />
             <Tile label="Follow-ups due today" value={n('followups_due_today')} hint="Open follow-ups due today" tone="warn" />
@@ -183,10 +204,15 @@ export function FollowUps({ ownId }: { ownId: string }) {
     const rows = (data ?? []) as Task[];
     setTasks(rows);
     const ids = rows.map((t) => t.request_id).filter((id): id is string => Boolean(id));
-    if (ids.length) {
-      const { data: reqs } = await supabase.from('contact_requests').select('id, request_code').in('id', ids);
-      setCodes(Object.fromEntries((reqs ?? []).map((r) => [r.id as string, r.request_code as string])));
-    }
+    const profileIds = rows.map((t) => t.profile_id).filter((id): id is string => Boolean(id));
+    const [reqs, profiles] = await Promise.all([
+      ids.length ? supabase.from('contact_requests').select('id, request_code').in('id', ids) : Promise.resolve({ data: [] }),
+      profileIds.length ? supabase.from('profiles').select('id, public_code').in('id', profileIds) : Promise.resolve({ data: [] }),
+    ]);
+    setCodes(Object.fromEntries([
+      ...((reqs.data ?? []) as { id: string; request_code: string }[]).map((r) => [r.id, r.request_code]),
+      ...((profiles.data ?? []) as { id: string; public_code: string }[]).map((p) => [p.id, p.public_code]),
+    ]));
   }, [view, mine, ownId]);
 
   useEffect(() => { void load(); }, [load]);
@@ -221,7 +247,7 @@ export function FollowUps({ ownId }: { ownId: string }) {
         return (
           <section className="card" key={task.id}>
             <p>
-              <strong>{task.request_id ? codes[task.request_id] ?? 'Request' : 'Member'}</strong>{' '}
+              <strong>{task.request_id ? codes[task.request_id] ?? 'Request' : (task.profile_id && codes[task.profile_id]) || 'Member'}</strong>{' '}
               <span className={overdue ? 'status-badge status-rejected' : 'status-badge'}>{overdue ? 'Overdue' : words(task.status)}</span><br />
               Due {new Date(task.due_at).toLocaleString()}{task.assigned_admin_id === ownId ? ' (yours)' : ''}
             </p>

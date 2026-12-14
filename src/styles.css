@@ -142,3 +142,80 @@ body{min-height:100vh}
 /* Four steps always fit the screen width, even with large phone fonts. */
 .stepper { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
 .stepper-item { min-width: 0; padding: 6px 2px; font-size: 0.68rem; }
+
+/* ---- Phone layout fixes (13 Dec 2026 test round) ---- */
+
+/* Header stays at the top, so the Android status bar always sits on magenta. */
+.app-header {
+  position: sticky; top: 0; z-index: 20;
+  padding-top: calc(var(--safe-area-inset-top, env(safe-area-inset-top, 0px)) + 12px);
+}
+.app-main { padding-bottom: calc(var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) + 40px); }
+
+/* Member tabs: pills that keep their text inside; they wrap to a second row on large fonts. */
+.btn-row.tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+.btn-row.tabs > * {
+  flex: 1 1 auto; min-width: 0; min-height: 40px; border-radius: 99px;
+  padding: 8px 14px; font-size: 0.9rem; white-space: nowrap; line-height: 1.2;
+}
+
+/* Summary rows (My profile card): long values wrap inside the card. */
+.summary-row > * { min-width: 0; }
+.summary-row > strong { text-align: right; overflow-wrap: anywhere; }
+@media (max-width: 480px) {
+  .summary-row { flex-direction: column; gap: 2px; }
+  .summary-row > strong { text-align: left; }
+}
+
+/* Nothing on a page may push wider than the screen. */
+.card { max-width: 100%; box-sizing: border-box; overflow-wrap: anywhere; }
+.app-main { overflow-x: hidden; }
+
+/* Discover: filters folded behind one line. */
+.filters > summary {
+  cursor: pointer; font-weight: 800; color: var(--accent); list-style: none;
+  display: flex; align-items: center; justify-content: space-between; min-height: 40px;
+}
+.filters > summary::-webkit-details-marker { display: none; }
+.filters > summary::after { content: '▾'; font-size: 1rem; }
+.filters[open] > summary::after { content: '▴'; }
+.filters[open] > summary { margin-bottom: 12px; }
+.filter-foot { display: flex; align-items: center; justify-content: space-between; gap: 4px 12px; flex-wrap: wrap; margin-top: 8px; }
+.filter-foot .muted { margin: 0; }
+
+/* Keyboard focus is always visible (WCAG 2.2 AA). */
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+/* Photo placeholder follows dark mode instead of flashing light grey. */
+.photo { background: var(--soft); }
+.photo-empty { color: var(--muted); }
+
+/* Saved searches and notifications */
+.saved-searches { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
+.chip { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 999px; background: var(--soft); max-width: 100%; }
+.chip-main, .chip-x { background: none; border: 0; color: var(--ink); font: inherit; font-size: .85rem; cursor: pointer; min-height: 36px; }
+.chip-main { padding: 4px 4px 4px 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
+.chip-x { padding: 4px 12px 4px 6px; color: var(--muted); font-size: 1.1rem; }
+.notice-row.is-read { opacity: .7; }
+.check-group { border: 0; padding: 0; margin: 0 0 14px; }
+.check-group legend { font-size: .85rem; font-weight: 700; margin-bottom: 6px; }
+.prefs-toggle { margin-bottom: 10px; font-weight: 600; }
+.link-row { display: inline-flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; }
+
+/* Dec 2026 additions: New badge, sort, shortlist notes, availability days, profile strength */
+.badge-new { background: var(--gold); color: #3b1d00; }
+.sort-field { margin-top: 8px; }
+.shortlist-note { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line); }
+.shortlist-note p { margin: 0; }
+.shortlist-note .btn-link { padding-left: 0; }
+.field-header strong .badge { margin-left: 6px; }
+.shortlist-note textarea { width: 100%; min-height: 64px; padding: 10px 12px; border-radius: 12px; border: 1.5px solid var(--line); background: var(--bg); color: var(--ink); font: inherit; box-sizing: border-box; }
+.day-picks { display: flex; flex-wrap: wrap; gap: 8px; }
+.day-pick { display: inline-flex; align-items: center; justify-content: center; min-width: 52px; min-height: 44px; padding: 0 12px; border: 1.5px solid var(--line); border-radius: 99px; cursor: pointer; font-weight: 600; box-sizing: border-box; }
+.day-pick input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.day-pick.is-on { background: var(--magenta); border-color: var(--gold); color: #fff; }
+.day-pick:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.meter { height: 10px; border-radius: 99px; background: var(--soft); border: 1px solid var(--line); overflow: hidden; margin: 4px 0 12px; }
+.meter span { display: block; height: 100%; background: linear-gradient(90deg, var(--magenta), var(--gold)); }
+.todo-list { margin: 0; padding-left: 20px; }
+.todo-list li { margin-bottom: 8px; }
+.field .day-pick { display: inline-flex; flex-direction: row; align-items: center; justify-content: center; margin: 0; position: relative; line-height: 1; }
