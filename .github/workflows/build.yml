@@ -1,3 +1,5 @@
+# Builds the member app APK and publishes the Admin app to GitHub Pages.
+# Needs two repository secrets: VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY (the anon/publishable key, never the service_role key).
 name: Build MiLora
 
 on:
@@ -67,6 +69,88 @@ jobs:
         with:
           name: MiLora-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
+
+  # Signed release bundle (.aab) for Google Play. Runs only when the four signing secrets exist:
+  # ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD.
+  aab:
+    name: Play Store bundle (AAB)
+    runs-on: ubuntu-latest
+    env:
+      VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+      VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+      KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+    steps:
+      - name: Check signing secrets
+        id: check
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::notice::No signing secrets yet, so no Play Store bundle was built. The debug APK is unaffected."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.check.outputs.ok == 'true'
+
+      - uses: actions/setup-node@v4
+        if: steps.check.outputs.ok == 'true'
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        if: steps.check.outputs.ok == 'true'
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Build web app and Android project
+        if: steps.check.outputs.ok == 'true'
+        run: |
+          npm ci
+          npm run build
+          rm -rf android
+          npx cap add android
+          node scripts/harden-android.mjs
+          pip install --quiet pillow
+          python3 scripts/android-icons.py
+          npx cap sync android
+
+      # Play Store needs a bigger versionCode for every upload; the run number always grows.
+      - name: Set version
+        if: steps.check.outputs.ok == 'true'
+        run: |
+          VERSION_NAME=$(node -p "require('./package.json').version")
+          sed -i "s/versionCode 1$/versionCode ${{ github.run_number }}/" android/app/build.gradle
+          sed -i "s/versionName \"1.0\"/versionName \"$VERSION_NAME\"/" android/app/build.gradle
+          grep -n "versionCode\|versionName" android/app/build.gradle
+          echo "Version $VERSION_NAME (code ${{ github.run_number }})" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Build signed AAB
+        if: steps.check.outputs.ok == 'true'
+        working-directory: android
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/upload.jks"
+          chmod +x gradlew
+          ./gradlew bundleRelease --no-daemon \
+            -Pandroid.injected.signing.store.file="$RUNNER_TEMP/upload.jks" \
+            -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
+            -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+            -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
+          rm -f "$RUNNER_TEMP/upload.jks"
+          jarsigner -verify app/build/outputs/bundle/release/app-release.aab | tail -1
+
+      - name: Upload AAB
+        if: steps.check.outputs.ok == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: MiLora-play-store-aab
+          path: android/app/build/outputs/bundle/release/app-release.aab
           retention-days: 30
 
   admin:
