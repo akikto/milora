@@ -1,4 +1,4 @@
--- MiLora database setup, PART 3 of 4. Run parts in order: 1, 2, 3, 4. Paste the whole part, press Run, wait for Success.
+-- MiLora database setup, PART 3 of 5. Run parts in order: 1, 2, 3, 4, 5. Paste the whole part, press Run, wait for Success.
 
 -- 20260101000001_security_fixes.sql
 -- MiLora: security fixes on top of 20260101000000_phase1_init.sql

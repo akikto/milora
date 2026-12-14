@@ -41,13 +41,15 @@ Deno.serve(async (req) => {
   if (profileError) return reply(500, { error: profileError.message });
   if (profile?.status !== 'deleted') return reply(409, { error: 'not_erased' });
 
-  // 3. Remove email and phone from the sign-in account and block it. The row stays so history keeps its links.
+  // 3. Replace the email and block the sign-in account. The row stays so history keeps its links.
   const { error } = await admin.auth.admin.updateUserById(profileId, {
     email: `deleted-${profileId}@invalid.milora`,
-    phone: '',
     user_metadata: {},
     ban_duration: '876000h',
   });
   if (error) return reply(500, { error: error.message });
+  // 4. Auth ignores an empty phone, so the number is removed in the database.
+  const cleared = await admin.rpc('clear_deleted_auth_phone', { p_profile: profileId });
+  if (cleared.error) return reply(500, { error: cleared.error.message });
   return reply(200, { ok: true });
 });

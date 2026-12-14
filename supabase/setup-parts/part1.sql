@@ -1,4 +1,4 @@
--- MiLora database setup, PART 1 of 4. Run parts in order: 1, 2, 3, 4. Paste the whole part, press Run, wait for Success.
+-- MiLora database setup, PART 1 of 5. Run parts in order: 1, 2, 3, 4, 5. Paste the whole part, press Run, wait for Success.
 
 -- ============================================================================
 -- MiLora Phase 1 Complete Schema, Triggers, Views, Indexes & Strict RLS
